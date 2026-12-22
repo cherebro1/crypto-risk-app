@@ -14,7 +14,7 @@ from vaderSentiment.vaderSentiment import SentimentIntensityAnalyzer
 
 st.set_page_config(page_title='Crypto Risk Analytics', page_icon=':material/monitoring:', layout='wide')
 st.markdown("""<style>
-.block-container{padding-top:1.1rem;padding-bottom:3.2rem;}
+.block-container{padding-top:1.1rem;padding-bottom:1.5rem;}
 .badge{display:inline-block;padding:2px 10px;border-radius:12px;font-size:.78rem;font-weight:600;}
 .live{background:#0f3d24;color:#3fb950;} .tag{background:#1f2a44;color:#9db4ff;margin-right:4px;}
 .hero{position:relative;display:flex;justify-content:space-between;align-items:center;padding:26px 32px;border-radius:14px;
@@ -25,14 +25,20 @@ st.markdown("""<style>
 .hero>*{position:relative;}
 .hero-t{font-size:1.9rem;font-weight:700;color:#fff;letter-spacing:.3px;}
 .hero-s{color:#a9c1ee;font-size:.95rem;margin-top:4px;}
-.hero-r{text-align:right;} .hero-time{color:#a9c1ee;font-size:.8rem;margin-top:6px;}
-.footer{position:fixed;left:0;right:0;bottom:0;z-index:999;text-align:center;font-size:.72rem;color:#8b98b0;
- background:#0b1220;border-top:1px solid #1f2a44;padding:5px 10px;}
+.hero-r{text-align:right;} .hero-time{color:#a9c1ee;font-size:.8rem;margin-top:6px;white-space:nowrap;}
+[data-testid="stMetricValue"]{font-size:clamp(1.25rem,2.1vw,1.9rem);} [data-testid="stMetricDelta"]{font-size:.78rem;}
+.footer{margin-top:2.2rem;padding:10px;text-align:center;font-size:.76rem;color:#8b98b0;border-top:1px solid #1f2a44;}
 </style>""", unsafe_allow_html=True)
 
 ASSETS = {'BTC-USD': 'Bitcoin', 'ETH-USD': 'Ethereum', 'BNB-USD': 'BNB'}
 FEEDS = {'CoinDesk': 'https://www.coindesk.com/arc/outboundfeeds/rss/',
          'Cointelegraph': 'https://cointelegraph.com/rss', 'Decrypt': 'https://decrypt.co/feed'}
+CRYPTO_LEXICON = {'hack': -2.5, 'hacked': -2.8, 'hackers': -2.5, 'exploit': -2.4, 'exploited': -2.6, 'breach': -2.4, 'stolen': -2.6, 'theft': -2.6,
+                  'sanction': -2.0, 'sanctions': -2.0, 'ban': -1.8, 'bans': -1.8, 'banned': -2.0, 'lawsuit': -1.8, 'crackdown': -2.0, 'liquidation': -2.2,
+                  'liquidations': -2.2, 'liquidated': -2.2, 'crash': -2.6, 'plunge': -2.4, 'plunges': -2.4, 'dump': -1.8, 'fraud': -2.6, 'scam': -2.6,
+                  'insolvency': -2.6, 'bankruptcy': -2.8, 'outflows': -1.6, 'rally': 2.0, 'surge': 2.0, 'adoption': 1.6, 'approval': 1.8, 'approves': 1.8,
+                  'inflows': 1.6, 'upgrade': 1.4, 'bullish': 2.2, 'bearish': -2.2}
+EVENT_WEIGHT = {'Security': 1.5, 'Regulation': 1.3, 'SEC/ETF': 1.2, 'Fed/Macro': 1.2}   # heuristic severity weights (context only)
 ALERT_KEYS = {'Fed/Macro': ['fed ', 'federal reserve', 'powell', 'rate cut', 'rate hike', 'inflation', 'cpi', 'treasury'],
               'SEC/ETF': [' sec ', 'etf'], 'Security': ['hack', 'exploit', 'stolen', 'breach', 'rug pull'],
               'Regulation': ['ban ', 'regulat', 'lawsuit', 'sanction']}
@@ -41,6 +47,13 @@ EVIDENCE = ("Project evidence (BTC-USD, walk-forward, out-of-sample): next-day p
             "Volatility IS predictable: GJR-GARCH-t beats rolling std (QLIKE 2.79 vs 2.96). GARCH 95%/99% VaR violation rates "
             "5.06%/0.62% (Kupiec not rejected; mild violation clustering at 95%). 90% interval coverage 89.4%. "
             "Volatility-targeting cut volatility ~25% and tail loss ~23% but did not improve Sharpe (0.68 vs 0.74).")
+
+def kpi(col, label, value, delta=None, **kw):
+    """Metric card without the misleading up/down arrow (used for informational sub-labels)."""
+    try:
+        return col.metric(label, value, delta, delta_arrow='off', **kw)
+    except TypeError:
+        return col.metric(label, value, delta, **kw)
 
 # ============================================================ data and models
 @st.cache_data(ttl=300, show_spinner=False)
@@ -172,7 +185,7 @@ def fear_greed():
 
 @st.cache_data(ttl=900, show_spinner=False)
 def news():
-    an = SentimentIntensityAnalyzer(); rows = []
+    an = SentimentIntensityAnalyzer(); an.lexicon.update(CRYPTO_LEXICON); rows = []
     for src, url in FEEDS.items():
         try:
             r = requests.get(url, timeout=15, headers={'User-Agent': 'Mozilla/5.0'}); root = ET.fromstring(r.content)
@@ -180,10 +193,11 @@ def news():
                 title = (it.findtext('title') or '').strip()
                 if not title: continue
                 tl = ' ' + title.lower() + ' '
+                tags = [k for k, ws in ALERT_KEYS.items() if any(w in tl for w in ws)]
+                wgt = max([EVENT_WEIGHT.get(t, 1.0) for t in tags], default=1.0)
+                sent = max(-1.0, min(1.0, an.polarity_scores(title)['compound']*wgt))
                 rows.append(dict(source=src, title=title, link=(it.findtext('link') or '').strip(),
-                                 time=pd.to_datetime(it.findtext('pubDate'), errors='coerce', utc=True),
-                                 sent=an.polarity_scores(title)['compound'],
-                                 tags=[k for k, ws in ALERT_KEYS.items() if any(w in tl for w in ws)]))
+                                 time=pd.to_datetime(it.findtext('pubDate'), errors='coerce', utc=True), sent=sent, tags=tags))
         except Exception:
             continue
     if not rows: return pd.DataFrame(columns=['source', 'title', 'link', 'time', 'sent', 'tags'])
@@ -262,7 +276,9 @@ def cfg(name, default=None):
         except Exception: v = None
     return v or default
 
-ADMIN = str(st.query_params.get('admin', '')) == '1'
+ADMIN_TOKEN = cfg('ADMIN_TOKEN')                      # optional: set in secrets so only you can open admin mode (?admin=<token>)
+ADMIN = (str(st.query_params.get('admin', '')) == str(ADMIN_TOKEN)) if ADMIN_TOKEN else (str(st.query_params.get('admin', '')) == '1')
+MAX_Q = int(cfg('MAX_AI_QUESTIONS', 30) or 30)           # cap on AI assistant questions per browser session
 
 # ============================================================ sidebar
 with st.sidebar:
@@ -297,14 +313,16 @@ if any(v is None for v in RES.values()):
     st.error('Could not download enough market data. Check your connection and use Refresh.'); st.stop()
 A = RES[sel]; FG = fear_greed(); NW = news()
 
+_nu = datetime.now(timezone.utc); _nl = _nu.astimezone(ZoneInfo(disp_tz))
+hero_time = f'{_nu:%b %d, %H:%M} UTC' if disp_tz == 'UTC' else f'{_nl:%b %d, %H:%M} {_nl.tzname()} / {_nu:%H:%M} UTC'
 st.markdown(f"""<div class="hero"><div><div class="hero-t">Crypto Price Forecasting &amp; Risk Analytics</div>
 <div class="hero-s">Probabilistic price forecasts, volatility and Value-at-Risk for digital assets</div></div>
-<div class="hero-r"><span class="badge live">● Live data</span><div class="hero-time">{pd.Timestamp.now(tz="UTC"):%Y-%m-%d %H:%M} UTC</div></div></div>""",
+<div class="hero-r"><span class="badge live">● Live data</span><div class="hero-time">{hero_time}</div></div></div>""",
             unsafe_allow_html=True)
 
 cols = st.columns(3)
 for c, (tk, nm) in zip(cols, ASSETS.items()):
-    c.metric(f'{nm} ({tk})', f"${RES[tk]['live']:,.2f}", f"{RES[tk]['chg']*100:+.2f}% since 00:00 UTC")
+    c.metric(f'{nm} ({tk})', f"${RES[tk]['live']:,.2f}", f"{RES[tk]['chg']*100:+.2f}% today (UTC)", help='Change since 00:00 UTC, the start of the current UTC day.')
 
 now_utc = datetime.now(timezone.utc); DZ = ZoneInfo(disp_tz); now_d = now_utc.astimezone(DZ)
 SESS_ROWS = []
@@ -337,11 +355,12 @@ with t_dash:
             st.subheader('Risk Forecast Engine')
             for tk, nm in ASSETS.items():
                 a = RES[tk]
-                st.markdown(f"**{nm}** &nbsp; volatility forecast **{a['sigma']:.2f}%** {a['trend']}  \n"
+                st.markdown(f"**{nm}** &nbsp; daily volatility **{a['sigma']:.2f}%** (about {a['sigma']*np.sqrt(365):.0f}% a year) {a['trend']}  \n"
                             f"90% range **${a['lo']:,.0f} – ${a['hi']:,.0f}** &nbsp;|&nbsp; regime **{a['reg']}**"
                             + (' &nbsp; ⚠️ anomaly' if a['anom'] else ''))
             st.caption('Probabilistic ranges for the next daily close (UTC); see the Price Forecast tab. Measured calibration: the 90% range '
-                       'contained the realised return 89.4% of the time (BTC, out-of-sample).')
+                       'contained the realised return 89.4% of the time (BTC, out-of-sample). Volatility is the daily standard deviation of returns; '
+                       'annualised = daily x sqrt(365). The regime (Low, Normal, High, Extreme) is relative to each asset\'s own history, not an absolute risk rating.')
         with st.container(border=True):
             st.subheader('Market sentiment')
             if FG:
@@ -409,15 +428,18 @@ with t_fc:
     st.caption('Forecasts refer to the next daily close (UTC) after the last completed day. They are probabilistic: a median plus ranges that '
                'widen with the horizon. The forecast distribution comes from a GJR-GARCH model refit on fresh data.')
     chg_med = (A['med']/A['last'] - 1)*100
-    c = st.columns(4)
+    c = st.columns(2)
     c[0].metric('Last completed close', f"${A['last']:,.0f}")
-    c[1].metric('Median forecast (next close)', f"${A['med']:,.0f}", f'{chg_med:+.2f}%', delta_color='off')
-    c[2].metric('80% range', f"${A['lo80']:,.0f} to ${A['hi80']:,.0f}")
-    c[3].metric('90% range', f"${A['lo']:,.0f} to ${A['hi']:,.0f}")
+    kpi(c[1], 'Median forecast (next close)', f"${A['med']:,.0f}", f'{chg_med:+.2f}%', delta_color='off')
+    c = st.columns(2)
+    c[0].metric('80% range', f"${A['lo80']:,.0f} to ${A['hi80']:,.0f}")
+    c[1].metric('90% range', f"${A['lo']:,.0f} to ${A['hi']:,.0f}")
+    st.caption(f"Ranges are centred on the last completed daily close (${A['last']:,.0f}, {A['d'].index[-1]:%d %b} UTC), not on the live price, "
+               'and are symmetric in log terms, so the percentage distances above and below differ slightly.')
     c = st.columns(3)
     c[0].metric('Model-implied P(close higher)', f"{A['p_up']*100:.1f}%", help='Probability from the forecast distribution. Values near 50% mean the model sees no meaningful direction.')
-    c[1].metric('Expected move size (1 sigma)', f"±{A['sigma']:.2f}%")
-    c[2].metric('Volatility regime', A['reg'], A['trend'], delta_color='off')
+    kpi(c[1], 'Daily volatility (1 sigma)', f"±{A['sigma']:.2f}%", f"about {A['sigma']*np.sqrt(365):.0f}% annualised", delta_color='off')
+    kpi(c[2], 'Volatility regime', A['reg'], A['trend'], delta_color='off', help='Relative to this asset\'s own history (percentile of past forecast volatility), not an absolute risk rating.')
 
     fp = A['fan_prices']; fut = [A['d'].index[-1] + pd.Timedelta(days=i) for i in range(1, 8)]; xs = [A['d'].index[-1]] + fut
     hist = A['d'].Close.iloc[-60:]
@@ -516,6 +538,8 @@ with t_ai:
         with st.chat_message('assistant'):
             if not key:
                 reply = f'Please add your {provider} API key (admin sidebar).' if ADMIN else 'The assistant is currently unavailable.'
+            elif sum(1 for m in st.session_state.chat if m['role'] == 'user') > MAX_Q:
+                reply = f'The question limit for this session ({MAX_Q}) has been reached. Please try again later.'
             else:
                 try:
                     ctx = SYSTEM + f'Focus asset: {sel}\n' + build_context()
@@ -536,10 +560,10 @@ with t_risk:
     st.subheader(f'Risk lab: {ASSETS[sel]}')
     w = min(1.0, target_ann/np.sqrt(365)/A['sigma'])
     c = st.columns(4)
-    c[0].metric('1-day VaR 95%', f"{A['var95']*100:.2f}%", f"≈ ${capital*A['var95']:,.0f} on your position", delta_color='off')
-    c[1].metric('1-day VaR 99%', f"{A['var99']*100:.2f}%", f"≈ ${capital*A['var99']:,.0f} on your position", delta_color='off')
-    c[2].metric('Vol-targeted exposure', f'{w*100:.0f}%', f'≈ ${capital*w:,.0f} of ${capital:,.0f}', delta_color='off')
-    c[3].metric('Anomaly flag', 'YES' if A['anom'] else 'No', f"{A['anom30']} flagged in last 30d", delta_color='off')
+    kpi(c[0], '1-day VaR 95%', f"{A['var95']*100:.2f}%", f"≈ ${capital*A['var95']:,.0f} on your position", delta_color='off')
+    kpi(c[1], '1-day VaR 99%', f"{A['var99']*100:.2f}%", f"≈ ${capital*A['var99']:,.0f} on your position", delta_color='off')
+    kpi(c[2], 'Vol-targeted exposure', f'{w*100:.0f}%', f'≈ ${capital*w:,.0f} of ${capital:,.0f}', delta_color='off')
+    kpi(c[3], 'Anomaly flag', 'YES' if A['anom'] else 'No', f"{A['anom30']} flagged in last 30d", delta_color='off')
     if A['anom'] or A['reg'] == 'Extreme':
         st.error('⚠️ Abnormal conditions. In our tests flagged days had ~1.7x larger average moves. Treat forecasts with extra caution.')
     sr = A['d'].Close.pct_change().dropna().iloc[-window:]
@@ -564,10 +588,18 @@ with t_ev:
     st.subheader('Model validation')
     st.caption('Out-of-sample validation of the risk models on about 1,600 days (BTC-USD, walk-forward: models are refit on past data only).')
     c = st.columns(4)
-    c[0].metric('95% VaR breach rate', '5.06%', 'target 5%', delta_color='off')
-    c[1].metric('99% VaR breach rate', '0.62%', 'target 1%', delta_color='off')
-    c[2].metric('90% range coverage', '89.4%', 'target 90%', delta_color='off')
-    c[3].metric('Volatility error (QLIKE)', '2.79', 'baseline 2.96 (lower is better)', delta_color='off')
+    kpi(c[0], '95% VaR breach rate', '5.06%', 'target 5%', delta_color='off')
+    kpi(c[1], '99% VaR breach rate', '0.62%', 'target 1%', delta_color='off')
+    kpi(c[2], '90% range coverage', '89.4%', 'target 90%', delta_color='off')
+    kpi(c[3], 'Volatility error (QLIKE)', '2.79', 'baseline 2.96 (lower is better)', delta_color='off')
+    _cal = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'calibration.csv')
+    if os.path.exists(_cal):
+        try:
+            st.markdown('**Calibration by asset (walk-forward, out of sample)**'); st.dataframe(pd.read_csv(_cal), hide_index=True, width='stretch')
+        except Exception:
+            pass
+    else:
+        st.caption('Headline figures are for Bitcoin. A per-asset table (BTC, ETH, BNB) appears here when calibration.csv is placed next to app.py.')
     st.markdown('Observed breach rates match the stated confidence levels (Kupiec coverage test not rejected), and the volatility model '
                 'is more accurate than a simple rolling-window baseline.')
     with st.expander('VaR backtest details'):
@@ -603,7 +635,8 @@ with market context and an AI assistant that explains the numbers.
 ### Important limits
 - Price forecasts are **probabilistic ranges, not trading recommendations**. Validation found no statistically reliable edge in predicting price direction.
 - VaR is **not a worst-case loss**. Sudden events (hacks, regulation, exchange outages) can cause moves beyond any statistical forecast.
-- Prices come from Yahoo Finance and may be delayed. Headline sentiment is context only.
+- Prices come from Yahoo Finance and may be delayed. Headline sentiment (VADER with a crypto word list and event weights) is a heuristic context indicator, not an input to the forecasts, and it can disagree with the Fear & Greed index.
+- Volatility figures are daily (annualised = daily x sqrt(365)). The regime label is relative to each asset's own history.
 
 *Analytics for information only. Not investment, legal or tax advice. Digital assets are highly volatile and you can lose most or all of your investment.*
 """)
