@@ -1,0 +1,4 @@
+asset,test_days,period,VaR95_breach_%,Kupiec95_p,Christoffersen95_p,VaR99_breach_%,Kupiec99_p,Christoffersen99_p,Range90_coverage_%,Range90_binom_p,Range90_width_%,QLIKE_GARCH,QLIKE_rolling20
+BTC-USD,1623,2022-07-14 to 2026-12-22,5.11,0.834,0.011,0.74,0.269,0.002,89.46,0.457,7.79,2.822,2.987
+ETH-USD,1623,2022-07-14 to 2026-12-22,4.25,0.156,0.098,0.74,0.269,0.672,91.56,0.038,11.66,3.484,3.654
+BNB-USD,1623,2022-07-14 to 2026-12-22,3.76,0.017,0.032,0.8,0.404,0.091,92.42,0.001,9.71,3.009,3.14
