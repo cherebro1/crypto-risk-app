@@ -44,8 +44,8 @@ ALERT_KEYS = {'Fed/Macro': ['fed ', 'federal reserve', 'powell', 'rate cut', 'ra
               'Regulation': ['ban ', 'regulat', 'lawsuit', 'sanction']}
 EVIDENCE = ("Project evidence (BTC-USD, walk-forward, out-of-sample): next-day price/direction is NOT predictable "
             "(direction accuracy ~50%, no significant edge vs naive, even with macro and sentiment features). "
-            "Volatility IS predictable: GJR-GARCH-t beats rolling std (QLIKE 2.79 vs 2.96). GARCH 95%/99% VaR violation rates "
-            "5.06%/0.62% (Kupiec not rejected; mild violation clustering at 95%). 90% interval coverage 89.4%. "
+            "Volatility IS predictable: GJR-GARCH-t beats rolling std for BTC, ETH and BNB (BTC QLIKE 2.82 vs 2.99). GARCH 95%/99% VaR violation rates "
+            "BTC 5.11%/0.74% (Kupiec not rejected, but breaches cluster in time), ETH 4.25%/0.74%, BNB 3.76%/0.80% (conservative). 90% range coverage BTC 89.5%, ETH 91.6%, BNB 92.4%. Fear & Greed reacts to volatility rather than leading it (Granger test). "
             "Volatility-targeting cut volatility ~25% and tail loss ~23% but did not improve Sharpe (0.68 vs 0.74).")
 
 def kpi(col, label, value, delta=None, **kw):
@@ -359,7 +359,7 @@ with t_dash:
                             f"90% range **${a['lo']:,.0f} – ${a['hi']:,.0f}** &nbsp;|&nbsp; regime **{a['reg']}**"
                             + (' &nbsp; ⚠️ anomaly' if a['anom'] else ''))
             st.caption('Probabilistic ranges for the next daily close (UTC); see the Price Forecast tab. Measured calibration: the 90% range '
-                       'contained the realised return 89.4% of the time (BTC, out-of-sample). Volatility is the daily standard deviation of returns; '
+                       'contained the realised return 89.5% of the time for BTC (91.6% ETH, 92.4% BNB), out-of-sample. Volatility is the daily standard deviation of returns; '
                        'annualised = daily x sqrt(365). The regime (Low, Normal, High, Extreme) is relative to each asset\'s own history, not an absolute risk rating.')
         with st.container(border=True):
             st.subheader('Market sentiment')
@@ -588,10 +588,10 @@ with t_ev:
     st.subheader('Model validation')
     st.caption('Out-of-sample validation of the risk models on about 1,600 days (BTC-USD, walk-forward: models are refit on past data only).')
     c = st.columns(4)
-    kpi(c[0], '95% VaR breach rate', '5.06%', 'target 5%', delta_color='off')
-    kpi(c[1], '99% VaR breach rate', '0.62%', 'target 1%', delta_color='off')
-    kpi(c[2], '90% range coverage', '89.4%', 'target 90%', delta_color='off')
-    kpi(c[3], 'Volatility error (QLIKE)', '2.79', 'baseline 2.96 (lower is better)', delta_color='off')
+    kpi(c[0], '95% VaR breach rate (BTC)', '5.11%', 'target 5%', delta_color='off')
+    kpi(c[1], '99% VaR breach rate (BTC)', '0.74%', 'target 1%', delta_color='off')
+    kpi(c[2], '90% range coverage (BTC)', '89.5%', 'target 90%', delta_color='off')
+    kpi(c[3], 'Volatility error, BTC (QLIKE)', '2.82', 'baseline 2.99 (lower is better)', delta_color='off')
     _cal = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'calibration.csv')
     if os.path.exists(_cal):
         try:
@@ -602,13 +602,13 @@ with t_ev:
         st.caption('Headline figures are for Bitcoin. A per-asset table (BTC, ETH, BNB) appears here when calibration.csv is placed next to app.py.')
     st.markdown('Observed breach rates match the stated confidence levels (Kupiec coverage test not rejected), and the volatility model '
                 'is more accurate than a simple rolling-window baseline.')
-    with st.expander('VaR backtest details'):
+    with st.expander('VaR backtest details (Bitcoin, notebook 02 run, 1,602 days)'):
         st.dataframe(pd.DataFrame({'Violation rate': ['5.06%', '4.56%', '1.87%', '0.62%', '1.37%', '0.50%'], 'Target': ['5%', '5%', '5%', '1%', '1%', '1%'],
             'Kupiec p': ['0.918', '0.409', '<0.001', '0.104', '0.155', '0.026'], 'Christoffersen p': ['0.025', '0.006', 'n/a', '0.050', '0.307', 'n/a']},
             index=['GARCH 95%', 'Hist. sim 95%', 'Constant normal 95%', 'GARCH 99%', 'Hist. sim 99%', 'Constant normal 99%']), width='stretch')
-        st.caption('Kupiec p > 0.05: breach rate consistent with target. Christoffersen p: independence of breaches; GARCH shows mild clustering at 95% (p = 0.025).')
+        st.caption('Kupiec p > 0.05: breach rate consistent with target. Christoffersen p: independence of breaches; GARCH shows mild clustering at 95% (p = 0.025); in the latest run to 22 Dec 2026, breaches cluster more (p = 0.011 at 95%, 0.002 at 99%).')
     with st.expander('Volatility forecast accuracy'):
-        st.dataframe(pd.DataFrame({'QLIKE (lower better)': [2.79, 2.96], 'Corr. with |return|': [0.165, 0.123]}, index=['GJR-GARCH-t', 'Rolling 20d std']), width='stretch')
+        st.dataframe(pd.DataFrame({'QLIKE (lower better)': [2.79, 2.96], 'Corr. with |return|': [0.165, 0.123]}, index=['GJR-GARCH-t', 'Rolling 20d std']), width='stretch')  # Bitcoin, notebook 02 run
     with st.expander('Risk-managed exposure (volatility targeting) vs buy-and-hold'):
         st.dataframe(pd.DataFrame({'Ann. return %': [26.9, 19.5, 21.6, 19.6], 'Ann. vol %': [47.5, 35.7, 40.3, 35.1], 'Sharpe': [0.74, 0.68, 0.69, 0.69],
             'Max DD %': [-53.1, -48.6, -52.3, -50.6], 'CVaR95 daily %': [-5.42, -4.17, -4.69, -4.08]},
